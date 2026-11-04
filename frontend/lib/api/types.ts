@@ -87,24 +87,21 @@ export type Approval = {
   fields?: ApprovalField[]
 }
 
-export type AgentEvent = {
-  type:
-    | 'run_start'
-    | 'agent_start'
-    | 'agent_end'
-    | 'tool_start'
-    | 'tool_end'
-    | 'message_delta'
-    | 'human_approval_required'
-    | 'error'
-    | 'run_complete'
-  run_id: string
-  agent?: string
-  tool?: string
-  message?: string
-  delta?: string
-  approval?: Approval
-}
+
+export type AgentEvent =
+  | { type: 'run_start'; run_id: string; message?: string }
+  | { type: 'execution_mode'; run_id: string; mode: 'direct' | 'agent' }
+  | { type: 'agent_start'; run_id: string; agent: string; message?: string }
+  | { type: 'agent_token'; run_id: string; agent: string; delta: string }
+  | { type: 'agent_end'; run_id: string; agent: string; message?: string }
+  | { type: 'tool_start'; run_id: string; agent?: string; tool: string; message?: string }
+  | { type: 'tool_end'; run_id: string; agent?: string; tool: string; message?: string }
+  | { type: 'message_delta'; run_id: string; delta: string }
+  | { type: 'human_approval_required'; run_id: string; approval: Approval }
+  | { type: 'node_completed'; run_id: string; node: string }
+  | { type: 'run_cancelled'; run_id: string }
+  | { type: 'error'; run_id: string; message: string }
+  | { type: 'run_complete'; run_id: string }
 
 export type Memory = {
   id: string

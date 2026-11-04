@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { Topbar } from '@/components/layout/Topbar'
 import { SearchPalette } from '@/components/layout/SearchPalette'
-import { ChatPage } from '@/components/chat/ChatPage'
+import { Chat } from '@/components/chat/Chat'
 import { ProjectsPage } from '@/components/projects/ProjectsPage'
 import { ConnectorsPage } from '@/components/connectors/ConnectorsPage'
 import { PersonalizationPage } from '@/components/personalization/PersonalizationPage'
@@ -87,9 +87,8 @@ export default function Page() {
 
           <div className="content">
             <div hidden={route !== 'chat'}>
-              <ChatPage
-                newChat={newChat}
-                activeChatId={activeChatId}
+              <Chat
+                initialChatId={activeChatId}
                 projectId={projectChatId}
                 userName={auth.user?.username ?? auth.user?.email ?? 'You'}
                 onChatChanged={refreshHistory}

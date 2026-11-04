@@ -19,18 +19,29 @@ export type StartRunResponse = {
 }
 
 export const chatApi = {
+  // Fetch all conversations
   list: () => apiRequest<Chat[]>('/api/chats'),
+
+  // Fetch a specific conversation
   get: (chatId: string) =>
-    apiRequest<ChatDetail>(`/api/chats/${encodeURIComponent(chatId)}`),
-  
-  send: (request: SendMessageRequest) =>
-    apiRequest<StartRunResponse>('/api/chat', {
+    apiRequest<ChatDetail>(
+      `/api/chats/${encodeURIComponent(chatId)}`
+    ),
+
+  // Start a new chat run / send a message
+  startChat: (request: SendMessageRequest) =>
+    apiRequest<StartRunResponse>('/api/chat/start_chat', {
       method: 'POST',
       body: jsonBody(request),
     }),
+
+  // Cancel an active run
   cancel: (chatId: string, runId: string) =>
-    apiRequest<void>(`/api/chat/${encodeURIComponent(chatId)}/cancel`, {
-      method: 'POST',
-      body: jsonBody({ run_id: runId }),
-    }),
+    apiRequest<void>(
+      `/api/chat/${encodeURIComponent(chatId)}/cancel`,
+      {
+        method: 'POST',
+        body: jsonBody({ run_id: runId }),
+      }
+    ),
 }
