@@ -5,6 +5,7 @@ langchain
 langchain_core
 langchain-google-genai
 langchain-groq
+langchain-typesafe
 IPython
 langgraph-checkpoint-postgres
 sqlalchemy[asyncio]
