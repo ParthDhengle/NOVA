@@ -241,7 +241,7 @@ async def create_user_message(body:MessageRequest,user_id:int,db:AsyncSession):
             raise ValueError("Conversation not found")
     else:
         message = [
-        ("system", "Create a short title (3-4 words max) for the user's conversation based on their first message. Return only the title.")            
+        ("system", "Create a short title (3-4 words max) for the user's conversation based on their first message. Return only the title."),        
         ("human", body.message),
         ]
 
