@@ -90,7 +90,6 @@ export default function Page() {
               <Chat
                 initialChatId={activeChatId}
                 projectId={projectChatId}
-                userName={auth.user?.username ?? auth.user?.email ?? 'You'}
                 onChatChanged={refreshHistory}
               />
             </div>
