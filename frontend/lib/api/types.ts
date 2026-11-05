@@ -34,6 +34,11 @@ export type Connector = {
   permissions: string[]
   authorization_url?: string | null
 }
+export type ApiErrorBody = {
+  detail?: string | { message?: string; [key: string]: unknown } | unknown[]
+  message?: string
+  code?: string
+}
 
 export type Project = {
   id: string
@@ -43,6 +48,7 @@ export type Project = {
   files: number
   instructions: string
 }
+export type ChatMode = 'Chat' | 'Research'
 
 export type Chat = {
   id: string
@@ -59,18 +65,33 @@ export type Source = {
   meta?: string
   url?: string
 }
-
-export type ChatMessage = {
+export type ChatMessageResponse = {
   id: string
   role: 'user' | 'assistant'
   content: string
   created_at: string
-  sources?: Source[]
 }
 
 export type ChatDetail = Chat & {
-  messages: ChatMessage[]
+  messages: ChatMessageResponse[]
   active_run_id?: string | null
+}
+
+export type SendMessageRequest = {
+  message: string
+  chat_id?: string
+  project_id?: string
+  agent_id?: string
+  model_id?: string
+  mode: ChatMode
+  tool_ids: string[]
+  connector_ids: string[]
+  file_ids: string[]
+}
+
+export type StartRunResponse = {
+  chat_id: string
+  run_id: string
 }
 
 export type ApprovalField = {
@@ -87,13 +108,18 @@ export type Approval = {
   fields?: ApprovalField[]
 }
 
-
 export type AgentEvent =
   | { type: 'run_start'; run_id: string; message?: string }
   | { type: 'execution_mode'; run_id: string; mode: 'direct' | 'agent' }
+  | { type: 'response_started'; run_id: string }
+  | { type: 'response_completed'; run_id: string }
+  | { type: 'supervisor_started'; run_id: string; message?: string }
+  | { type: 'supervisor_completed'; run_id: string; message?: string }
   | { type: 'agent_start'; run_id: string; agent: string; message?: string }
-  | { type: 'agent_token'; run_id: string; agent: string; delta: string }
+  | { type: 'agent_token'; run_id: string; agent_id?: string; agent?: string; delta: string }
   | { type: 'agent_end'; run_id: string; agent: string; message?: string }
+  | { type: 'agent_node_completed'; run_id: string; agent_id: string; node: string }
+  | { type: 'agent_custom_event'; run_id: string; agent_id: string; [key: string]: unknown }
   | { type: 'tool_start'; run_id: string; agent?: string; tool: string; message?: string }
   | { type: 'tool_end'; run_id: string; agent?: string; tool: string; message?: string }
   | { type: 'message_delta'; run_id: string; delta: string }
@@ -102,6 +128,15 @@ export type AgentEvent =
   | { type: 'run_cancelled'; run_id: string }
   | { type: 'error'; run_id: string; message: string }
   | { type: 'run_complete'; run_id: string }
+
+export type ChatMessage = {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  createdAt: string
+  streaming?: boolean
+  events: AgentEvent[]
+}
 
 export type Memory = {
   id: string
@@ -143,8 +178,3 @@ export type UploadedFile = {
   content_type: string
 }
 
-export type ApiErrorBody = {
-  detail?: string | { message?: string; [key: string]: unknown } | unknown[]
-  message?: string
-  code?: string
-}

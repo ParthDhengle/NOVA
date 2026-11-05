@@ -1,47 +1,53 @@
-import { apiRequest, jsonBody } from './client'
-import type { Chat, ChatDetail } from './types'
+// lib/api/chat.ts
 
-export type SendMessageRequest = {
-  message: string
-  chat_id?: string
-  project_id?: string
-  agent_id?: string
-  model_id?: string
-  mode: 'Chat' | 'Research'
-  tool_ids: string[]
-  connector_ids: string[]
-  file_ids: string[]
-}
+import { apiRequest, apiResponse, jsonBody } from './client'
 
-export type StartRunResponse = {
-  chat_id: string
-  run_id: string
-}
+import type {
+  Chat,
+  ChatDetail,
+  SendMessageRequest,
+  StartRunResponse,
+} from './types'
 
 export const chatApi = {
-  // Fetch all conversations
-  list: () => apiRequest<Chat[]>('/api/chats'),
+  // Get all conversations
+  list: () => apiRequest<Chat[]>('/api/chat/conversations'),
 
-  // Fetch a specific conversation
-  get: (chatId: string) =>
-    apiRequest<ChatDetail>(
-      `/api/chats/${encodeURIComponent(chatId)}`
-    ),
+  // Get one conversation
+ get: (chatId: string, signal?: AbortSignal) =>
+  apiRequest<ChatDetail>(
+    `/api/chat/${encodeURIComponent(chatId)}`,
+    { signal },
+  ),
 
-  // Start a new chat run / send a message
-  startChat: (request: SendMessageRequest) =>
+  // Start a new run
+  start: (data: SendMessageRequest) =>
     apiRequest<StartRunResponse>('/api/chat/start_chat', {
       method: 'POST',
-      body: jsonBody(request),
+      body: jsonBody(data),
     }),
 
-  // Cancel an active run
+  // Connect to the run's SSE stream
+  stream: (chatId: string, runId: string, signal: AbortSignal) =>
+    apiResponse(
+      `/api/chat/${encodeURIComponent(chatId)}/stream?run_id=${encodeURIComponent(runId)}`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'text/event-stream',
+          'Cache-Control': 'no-cache',
+        },
+        signal,
+      },
+    ),
+
+  // Cancel a running execution
   cancel: (chatId: string, runId: string) =>
     apiRequest<void>(
       `/api/chat/${encodeURIComponent(chatId)}/cancel`,
       {
         method: 'POST',
         body: jsonBody({ run_id: runId }),
-      }
+      },
     ),
 }

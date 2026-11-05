@@ -1,16 +1,16 @@
 from utils.database import Base
-from sqlalchemy import Column,Integer,String,ForeignKey,Enum,Text,DateTime,JSON,PrimaryKeyConstraint
+from sqlalchemy import Column,Integer,String,ForeignKey,Enum,Text,DateTime,JSON,PrimaryKeyConstraint, Boolean
 from datetime import datetime
  
-#usermemory is handled by Long term memory node in graph..automatically
-
 class ConversationModel(Base):
     __tablename__="conversations"
 
     convo_id=Column(Integer,primary_key=True)
-    user_id=Column(Integer,nullable=False,index=True)
+    user_id = Column(Integer,ForeignKey("user_table.user_id", ondelete="CASCADE"),nullable=False,)   
     title=Column(String(200),default="New chat",nullable=False,)
     project_id=Column(Integer,nullable=True,index=True)
+    pinned = Column(Boolean, default=False, nullable=False)
+    archived = Column(Boolean, default=False, nullable=False)
     created_at=Column(DateTime,default=datetime.now,nullable=False)
     updated_at=Column(DateTime,default=datetime.now,onupdate=datetime.now, nullable=False)
     deleted_at=Column(DateTime,default=None,nullable=True)
@@ -25,25 +25,6 @@ class MessageModel(Base):
     created_at=Column(DateTime,default=datetime.now,nullable=False)
     updated_at=Column(DateTime,default=datetime.now,onupdate=datetime.now, nullable=False)
     deleted_at=Column(DateTime,default=None,nullable=True)
-
-class AgentRunModel(Base):
-    __tablename__="agent_runs"
-
-    run_id=Column(Integer,primary_key=True)
-    convo_id=Column(Integer,ForeignKey("conversationsr.convo_id",ondelete="CASCADE"),nullable=False,index=True)
-    status=Column(Enum("queued","running","waiting_approval","completed",'failed','cancelled',name="agent_status"),nullable=False,default="queued")
-    started_at=Column(DateTime,nullable=True,)
-    completed_at=Column(DateTime,nullable=True,)
-#is their any way of langgraph automatically storing this agent run and agent events using that invoke as used in langsmith? so i dont have to create the table for them?
-
-class AgentEventModel(Base):
-    __tablename__ = "agent_events"
-
-    event_id = Column(Integer,primary_key=True,)
-    run_id = Column(Integer,ForeignKey("agent_runs.run_id",ondelete="CASCADE",),nullable=False,index=True,)
-    event_type = Column(String(50),nullable=False,index=True,)
-    payload = Column(JSON,nullable=True,)
-    created_at = Column(DateTime,default=datetime.now,nullable=False,)
 
 class FileModel(Base):
     __tablename__="files"

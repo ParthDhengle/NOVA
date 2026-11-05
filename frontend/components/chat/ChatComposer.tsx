@@ -1,12 +1,9 @@
-
 'use client'
 
 import { useRef, useState } from 'react'
 import {
   ArrowUp,
   Eye,
-  Loader2,
-  Paperclip,
   Pause,
   PenLine,
 } from 'lucide-react'
@@ -53,6 +50,7 @@ export function ChatComposer({
     if (!message || !canSend) return
 
     onSend(message)
+
     setInput('')
     setPreview(false)
 
@@ -71,7 +69,6 @@ export function ChatComposer({
         transition
         focus-within:border-sky-400/30
       ">
-        {/* Input / Markdown Preview */}
         <div className="min-h-[65px] px-5 pt-4">
           {preview ? (
             <div className="min-h-[65px] max-h-[220px] overflow-y-auto py-2">
@@ -113,7 +110,6 @@ export function ChatComposer({
           )}
         </div>
 
-        {/* Composer Toolbar */}
         <div className="flex items-center justify-between px-3 pb-3">
           <div className="flex items-center gap-1">
             <button

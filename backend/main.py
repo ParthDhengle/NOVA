@@ -15,41 +15,20 @@ from chat_server.routers import chat_router
 @asynccontextmanager
 async def lifespan(app: FastAPI):
 
-    print("[STARTUP] Starting NOVA backend...", flush=True)
-
-    print("[STARTUP] Creating tables...", flush=True)
     await create_tables()
-    print("[STARTUP] Tables created successfully", flush=True)
-
-    print("[STARTUP] Connecting LangGraph database...", flush=True)
     await langgraph_db.connect()
-    print("[STARTUP] LangGraph database connected", flush=True)
-
-    print("[STARTUP] Setting up LangGraph database...", flush=True)
     await langgraph_db.setup()
-    print("[STARTUP] LangGraph database setup completed", flush=True)
-
-    print("[STARTUP] Compiling graph...", flush=True)
     app.state.graph = builder.compile(
         checkpointer=langgraph_db.checkpointer,
         store=langgraph_db.store,
     )
-    print("[STARTUP] Graph compiled successfully", flush=True)
-
-    print("[STARTUP] NOVA backend is ready", flush=True)
-
     yield
-
-    print("[SHUTDOWN] Closing LangGraph database...", flush=True)
     await langgraph_db.close()
-    print("[SHUTDOWN] Database connection closed", flush=True)
-
 
 app = FastAPI(
     title="NOVA Backend",
     lifespan=lifespan,
 )
-
 
 app.add_middleware(
     CORSMiddleware,

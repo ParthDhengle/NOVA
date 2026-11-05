@@ -1,3 +1,5 @@
+// lib/api/client.ts
+
 import type { ApiErrorBody } from './types'
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL
@@ -18,36 +20,58 @@ export function apiUrl(path: string): string {
   if (!API_BASE_URL) {
     throw new Error('NEXT_PUBLIC_API_URL is not configured.')
   }
-  return `${API_BASE_URL.replace(/\/$/, '')}${path.startsWith('/') ? path : `/${path}`}`
+
+  const baseUrl = API_BASE_URL.replace(/\/$/, '')
+  const endpoint = path.startsWith('/') ? path : `/${path}`
+
+  return `${baseUrl}${endpoint}`
 }
 
-async function throwApiError(response: Response): Promise<never> {
+
+async function handleApiError(response: Response): Promise<never> {
   const body = (await response.json().catch(() => null)) as ApiErrorBody | null
   const detail = body?.detail
-  const validationMessages = Array.isArray(detail)
-    ? detail.flatMap((issue) =>
-        typeof issue === 'object' && issue !== null && 'msg' in issue && typeof issue.msg === 'string'
-          ? [issue.msg]
-          : []
-      ).join('; ')
-    : ''
+
   const message =
-    (typeof detail === 'string' ? detail : Array.isArray(detail) ? validationMessages : detail?.message) ??
-    body?.message ??
-    response.statusText ??
-    'The request failed.'
-  throw new ApiError(message, response.status, body?.code)
+    typeof detail === 'string'
+      ? detail
+      : Array.isArray(detail)
+        ? detail
+            .map(issue =>
+              typeof issue === 'object' &&
+              issue !== null &&
+              'msg' in issue &&
+              typeof issue.msg === 'string'
+                ? issue.msg
+                : '',
+            )
+            .filter(Boolean)
+            .join('; ')
+        : detail &&
+            typeof detail === 'object' &&
+            'message' in detail &&
+            typeof detail.message === 'string'
+          ? detail.message
+          : body?.message || response.statusText || 'The request failed.'
+
+  throw new ApiError(message, response.status)
 }
+
 
 export async function apiResponse(
   path: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
 ): Promise<Response> {
   const headers = new Headers(init.headers)
-  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+
+  if (init.body && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json')
   }
-  headers.set('Accept', headers.get('Accept') ?? 'application/json')
+
+  if (!headers.has('Accept')) {
+    headers.set('Accept', 'application/json')
+  }
+
   if (
     typeof window !== 'undefined' &&
     !path.startsWith('/api/auth/login') &&
@@ -59,11 +83,13 @@ export async function apiResponse(
       headers.set('Authorization', `Bearer ${token}`)
     }
   }
+
   const response = await fetch(apiUrl(path), {
     ...init,
     headers,
     credentials: 'include',
   })
+
   if (
     response.status === 401 &&
     !path.startsWith('/api/auth/') &&
@@ -71,19 +97,27 @@ export async function apiResponse(
   ) {
     window.dispatchEvent(new Event('nova:unauthorized'))
   }
-  if (!response.ok) await throwApiError(response)
+
+  if (!response.ok) {
+    await handleApiError(response)
+  }
+
   return response
 }
 
 export async function apiRequest<T>(
   path: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
 ): Promise<T> {
   const response = await apiResponse(path, init)
-  if (response.status === 204) return undefined as T
+
+  if (response.status === 204) {
+    return undefined as T
+  }
+
   return (await response.json()) as T
 }
 
-export function jsonBody(value: unknown): string {
-  return JSON.stringify(value)
+export function jsonBody(data: unknown): string {
+  return JSON.stringify(data)
 }

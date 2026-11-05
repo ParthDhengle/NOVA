@@ -18,7 +18,7 @@ class UserModel(Base):
 class PersonalizationModel(Base):
     __tablename__ = "personalization"
 
-    user_id = Column(Integer,primary_key=True)
+    user_id = Column(Integer,ForeignKey("user_table.user_id", ondelete="CASCADE"),primary_key=True)   
     instructions = Column(Text, nullable=True)
     tone = Column(Enum("default","professional","friendly",name="user_tone",),nullable=False,default="default",)
     created_at = Column(DateTime,default=datetime.now,nullable=False,)
