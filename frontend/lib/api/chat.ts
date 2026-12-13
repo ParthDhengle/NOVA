@@ -1,53 +1,58 @@
-// lib/api/chat.ts
-
 import { apiRequest, apiResponse, jsonBody } from './client'
+import type { Chat, ChatDetail, SendMessageRequest } from './types'
 
-import type {
-  Chat,
-  ChatDetail,
-  SendMessageRequest,
-  StartRunResponse,
-} from './types'
+export type ChatUpdateRequest = Partial<Pick<Chat, 'title' | 'pinned'>> & {
+  project_id?: string | number | null
+}
 
 export const chatApi = {
   // Get all conversations
   list: () => apiRequest<Chat[]>('/api/chat/conversations'),
 
   // Get one conversation
- get: (chatId: string, signal?: AbortSignal) =>
-  apiRequest<ChatDetail>(
-    `/api/chat/${encodeURIComponent(chatId)}`,
-    { signal },
-  ),
+  get: (chatId: string, signal?: AbortSignal) =>
+    apiRequest<ChatDetail>(`/api/chat/${encodeURIComponent(chatId)}`, {
+      signal,
+    }),
 
-  // Start a new run
-  start: (data: SendMessageRequest) =>
-    apiRequest<StartRunResponse>('/api/chat/start_chat', {
-      method: 'POST',
+  // Update conversation (pin, title, project_id)
+  update: (chatId: string, data: ChatUpdateRequest) =>
+    apiRequest<Chat>(`/api/chat/${encodeURIComponent(chatId)}`, {
+      method: 'PATCH',
       body: jsonBody(data),
     }),
 
-  // Connect to the run's SSE stream
-  stream: (chatId: string, runId: string, signal: AbortSignal) =>
-    apiResponse(
-      `/api/chat/${encodeURIComponent(chatId)}/stream?run_id=${encodeURIComponent(runId)}`,
-      {
-        method: 'GET',
-        headers: {
-          Accept: 'text/event-stream',
-          'Cache-Control': 'no-cache',
-        },
-        signal,
-      },
-    ),
+  // Delete conversation
+  remove: (chatId: string) =>
+    apiRequest<{ message: string }>(`/api/chat/${encodeURIComponent(chatId)}`, {
+      method: 'DELETE',
+    }),
 
-  // Cancel a running execution
-  cancel: (chatId: string, runId: string) =>
-    apiRequest<void>(
-      `/api/chat/${encodeURIComponent(chatId)}/cancel`,
-      {
-        method: 'POST',
-        body: jsonBody({ run_id: runId }),
+  // Single endpoint: send message & receive SSE stream
+  sendMessageStream: (data: SendMessageRequest, signal: AbortSignal) =>
+    apiResponse('/api/chat', {
+      method: 'POST',
+      headers: {
+        Accept: 'text/event-stream',
+        'Cache-Control': 'no-cache',
       },
-    ),
+      body: jsonBody(data),
+      signal,
+    }),
+
+  // Resume paused LangGraph HITL tool approval & receive SSE stream
+  approveToolStream: (
+    chatId: string,
+    data: { approved: boolean; arguments?: Record<string, unknown> },
+    signal: AbortSignal,
+  ) =>
+    apiResponse(`/api/chat/${encodeURIComponent(chatId)}/approve`, {
+      method: 'POST',
+      headers: {
+        Accept: 'text/event-stream',
+        'Cache-Control': 'no-cache',
+      },
+      body: jsonBody(data),
+      signal,
+    }),
 }

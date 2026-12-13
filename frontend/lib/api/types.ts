@@ -24,16 +24,30 @@ export type Tool = {
   enabled: boolean
 }
 
+export type ConnectorAuthType = 'none' | 'api_key' | 'oauth'
+
+export type ConnectorStatus =
+  | 'connected'
+  | 'disconnected'
+  | 'pending_auth'
+  | 'error'
+
 export type Connector = {
   id: string
   name: string
-  description: string
-  status: 'connected' | 'disconnected' | 'connecting' | 'error'
-  enabled: boolean
+  description: string | null
+  server_url: string
+  transport: string
+  auth_type: ConnectorAuthType
+  status: ConnectorStatus
   tools: string[]
   permissions: string[]
   authorization_url?: string | null
+  last_error?: string | null
+  created_at: string
+  updated_at: string
 }
+
 export type ApiErrorBody = {
   detail?: string | { message?: string; [key: string]: unknown } | unknown[]
   message?: string
@@ -48,7 +62,6 @@ export type Project = {
   files: number
   instructions: string
 }
-export type ChatMode = 'Chat' | 'Research'
 
 export type Chat = {
   id: string
@@ -65,6 +78,7 @@ export type Source = {
   meta?: string
   url?: string
 }
+
 export type ChatMessageResponse = {
   id: string
   role: 'user' | 'assistant'
@@ -74,68 +88,6 @@ export type ChatMessageResponse = {
 
 export type ChatDetail = Chat & {
   messages: ChatMessageResponse[]
-  active_run_id?: string | null
-}
-
-export type SendMessageRequest = {
-  message: string
-  chat_id?: string
-  project_id?: string
-  agent_id?: string
-  model_id?: string
-  mode: ChatMode
-  tool_ids: string[]
-  connector_ids: string[]
-  file_ids: string[]
-}
-
-export type StartRunResponse = {
-  chat_id: string
-  run_id: string
-}
-
-export type ApprovalField = {
-  label: string
-  type: 'text' | 'select'
-  options?: string[]
-}
-
-export type Approval = {
-  id: string
-  title: string
-  description: string
-  action: string
-  fields?: ApprovalField[]
-}
-
-export type AgentEvent =
-  | { type: 'run_start'; run_id: string; message?: string }
-  | { type: 'execution_mode'; run_id: string; mode: 'direct' | 'agent' }
-  | { type: 'response_started'; run_id: string }
-  | { type: 'response_completed'; run_id: string }
-  | { type: 'supervisor_started'; run_id: string; message?: string }
-  | { type: 'supervisor_completed'; run_id: string; message?: string }
-  | { type: 'agent_start'; run_id: string; agent: string; message?: string }
-  | { type: 'agent_token'; run_id: string; agent_id?: string; agent?: string; delta: string }
-  | { type: 'agent_end'; run_id: string; agent: string; message?: string }
-  | { type: 'agent_node_completed'; run_id: string; agent_id: string; node: string }
-  | { type: 'agent_custom_event'; run_id: string; agent_id: string; [key: string]: unknown }
-  | { type: 'tool_start'; run_id: string; agent?: string; tool: string; message?: string }
-  | { type: 'tool_end'; run_id: string; agent?: string; tool: string; message?: string }
-  | { type: 'message_delta'; run_id: string; delta: string }
-  | { type: 'human_approval_required'; run_id: string; approval: Approval }
-  | { type: 'node_completed'; run_id: string; node: string }
-  | { type: 'run_cancelled'; run_id: string }
-  | { type: 'error'; run_id: string; message: string }
-  | { type: 'run_complete'; run_id: string }
-
-export type ChatMessage = {
-  id: string
-  role: 'user' | 'assistant'
-  content: string
-  createdAt: string
-  streaming?: boolean
-  events: AgentEvent[]
 }
 
 export type Memory = {
@@ -178,3 +130,73 @@ export type UploadedFile = {
   content_type: string
 }
 
+export type ChatMode = 'Chat' | 'Research'
+
+export type Approval = {
+  id: string
+  title: string
+  description: string
+  action: string
+  fields?: {
+    label: string
+    type: 'text' | 'select'
+    options?: string[]
+  }[]
+}
+
+export type AgentEvent =
+  | { type: 'chat_init'; chat_id: string }
+  | { type: 'execution_mode'; mode: 'direct' | 'agent' }
+  | {
+      type: 'agent_token' | 'message_delta'
+      delta: string
+      agent_id?: string
+      agent?: string
+      node?: string
+    }
+  | { type: 'agent_start' | 'agent_end'; agent: string; message?: string }
+  | { type: 'agent_node_completed'; agent_id: string; node: string }
+  | { type: 'agent_custom_event'; agent_id: string; event: unknown }
+  | {
+      type: 'tool_start' | 'tool_end'
+      tool: string
+      agent?: string
+      message?: string
+    }
+  | { type: 'human_approval_required'; approval: Approval }
+  | { type: 'node_completed'; node: string }
+  | { type: 'error'; message: string }
+  | {
+      type: 'run_start' | 'response_started'
+      message?: string
+      node?: string
+    }
+  | {
+      type:
+        | 'response_completed'
+        | 'supervisor_started'
+        | 'supervisor_completed'
+        | 'run_cancelled'
+        | 'run_complete'
+    }
+
+export type ChatMessage = {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  createdAt: string
+  streaming?: boolean
+  events: AgentEvent[]
+}
+
+export type SendMessageRequest = {
+  message: string
+  chat_id?: string
+  project_id?: string
+  agent_id?: string
+  model_id?: string
+  mode: ChatMode
+  tool_ids: string[]
+  connector_ids: string[]
+  file_ids: string[]
+}

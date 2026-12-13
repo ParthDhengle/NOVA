@@ -1,12 +1,16 @@
-// components/chat/Chat.tsx
-
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, Sparkles } from 'lucide-react'
+import { AlertCircle, ArrowDown, Sparkles } from 'lucide-react'
 
 import { chatApi } from '@/lib/api/chat'
-import type {AgentEvent,ChatMessage,ChatMode,SendMessageRequest,} from '@/lib/api/types'
+import type {
+  AgentEvent,
+  Approval,
+  ChatMessage,
+  ChatMode,
+  SendMessageRequest,
+} from '@/lib/api/types'
 
 import { connectSSE } from './sse'
 import { ChatMessages } from './ChatMessages'
@@ -50,32 +54,20 @@ export function Chat({
   connectorIds = [],
   fileIds = [],
 }: Props) {
-  // --------------------
-  // State
-  // --------------------
-
   const [chatId, setChatId] = useState<string | null>(initialChatId)
   const [currentMode, setCurrentMode] = useState<ChatMode>(mode)
-
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [streaming, setStreaming] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [pendingApproval, setPendingApproval] = useState<Approval | null>(null)
+  const [submittingApproval, setSubmittingApproval] = useState(false)
+  const [showScrollBottom, setShowScrollBottom] = useState(false)
 
-  // --------------------
-  // Refs
-  // --------------------
-
-  const runIdRef = useRef<string | null>(null)
   const requestIdRef = useRef(0)
-  const cancelRequestedRef = useRef(false)
-
   const abortControllerRef = useRef<AbortController | null>(null)
   const closeStreamRef = useRef<(() => void) | null>(null)
-
-  // --------------------
-  // Helpers
-  // --------------------
+  const scrollContainerRef = useRef<HTMLElement>(null)
 
   function closeStream() {
     closeStreamRef.current?.()
@@ -87,100 +79,106 @@ export function Chat({
 
   function finishRun() {
     setStreaming(false)
-
+    setSubmittingApproval(false)
     setMessages(current =>
       current.map(message =>
-        message.streaming
-          ? { ...message, streaming: false }
-          : message,
+        message.streaming ? { ...message, streaming: false } : message,
       ),
     )
-
-    runIdRef.current = null
-    cancelRequestedRef.current = false
-
     closeStream()
   }
 
-  function updateLastAssistant(
-    update: (message: ChatMessage) => ChatMessage,
-  ) {
+  function updateLastAssistant(update: (message: ChatMessage) => ChatMessage) {
     setMessages(current => {
-      let index = -1
-
       for (let i = current.length - 1; i >= 0; i--) {
         if (current[i].role === 'assistant') {
-          index = i
-          break
+          const next = [...current]
+          next[i] = update(current[i])
+          return next
         }
       }
-
-      if (index === -1) return current
-
-      return current.map((message, i) =>
-        i === index ? update(message) : message,
-      )
+      return current
     })
   }
 
-  // --------------------
-  // Handle SSE events
-  // --------------------
-
   function handleEvent(event: AgentEvent) {
-    if (event.run_id !== runIdRef.current) return
+    if (event.type === 'chat_init') {
+      setChatId(String(event.chat_id))
+      onChatChanged?.()
+      return
+    }
 
-    // Append assistant response tokens.
     if (event.type === 'message_delta') {
       if (!event.delta) return
-
       updateLastAssistant(message => ({
         ...message,
         content: message.content + event.delta,
       }))
-
       return
     }
 
-    // Agent tokens are too frequent for the activity timeline.
     if (event.type === 'agent_token') return
 
-    // Store execution events for the activity timeline.
+    if (event.type === 'human_approval_required') {
+      setPendingApproval(event.approval)
+      setStreaming(false)
+      updateLastAssistant(message => ({
+        ...message,
+        events: [...message.events, event],
+      }))
+      return
+    }
+
     updateLastAssistant(message => ({
       ...message,
       events: [...message.events, event],
     }))
 
-    // Handle backend errors.
     if (event.type === 'error') {
       setError(event.message)
+      setPendingApproval(null)
+      finishRun()
+      return
     }
 
-    // Finish when the backend reports a terminal event.
-    if (
-      event.type === 'run_complete' ||
-      event.type === 'run_cancelled' ||
-      event.type === 'error'
-    ) {
+    if (event.type === 'run_complete' || event.type === 'run_cancelled') {
+      setPendingApproval(null)
       finishRun()
+      onChatChanged?.()
     }
   }
 
-  // --------------------
-  // Send message
-  // --------------------
+  async function consumeStreamResponse(response: Response, requestId: number, signal: AbortSignal) {
+    closeStreamRef.current = connectSSE(
+      response,
+      {
+        onEvent: event => {
+          if (requestId === requestIdRef.current) handleEvent(event)
+        },
+        onError: cause => {
+          if (requestId !== requestIdRef.current) return
+          setError(cause.message)
+          finishRun()
+        },
+        onClose: () => {
+          if (requestId === requestIdRef.current && !pendingApproval) {
+            finishRun()
+          }
+        },
+      },
+      signal,
+    )
+  }
 
   async function sendMessage(message: string) {
+    if (typeof message !== 'string') return
     const text = message.trim()
-
     if (!text || streaming || loading) return
 
     const requestId = ++requestIdRef.current
-
-    cancelRequestedRef.current = false
     setError(null)
+    setPendingApproval(null)
 
-    // Show the user message and an empty assistant message immediately.
     setMessages(current => [
       ...current,
       createMessage('user', text),
@@ -189,121 +187,82 @@ export function Chat({
 
     setStreaming(true)
 
-    const request: SendMessageRequest = {
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+
+    const payload: SendMessageRequest = {
       message: text,
-      chat_id: chatId ?? undefined,
-      project_id: projectId ?? undefined,
-      agent_id: agentId || undefined,
-      model_id: modelId || undefined,
+      chat_id: typeof chatId === 'string' && chatId ? chatId : undefined,
+      project_id: typeof projectId === 'string' && projectId ? projectId : undefined,
+      agent_id: typeof agentId === 'string' && agentId ? agentId : undefined,
+      model_id: typeof modelId === 'string' && modelId ? modelId : undefined,
       mode: currentMode,
-      tool_ids: toolIds,
-      connector_ids: connectorIds,
-      file_ids: fileIds,
+      tool_ids: Array.isArray(toolIds) ? toolIds.filter((id): id is string => typeof id === 'string') : [],
+      connector_ids: Array.isArray(connectorIds) ? connectorIds.filter((id): id is string => typeof id === 'string') : [],
+      file_ids: Array.isArray(fileIds) ? fileIds.filter((id): id is string => typeof id === 'string') : [],
     }
 
     try {
-      // 1. Start the backend run.
-      const result = await chatApi.start(request)
-
+      const response = await chatApi.sendMessageStream(payload, controller.signal)
       if (requestId !== requestIdRef.current) return
-
-      if (!result.chat_id || !result.run_id) {
-        throw new Error('Invalid response from the start chat endpoint.')
-      }
-
-      setChatId(result.chat_id)
-      runIdRef.current = result.run_id
-
-      onChatChanged?.()
-
-      // Stop may have been clicked while the start request was pending.
-      if (cancelRequestedRef.current) {
-        await chatApi.cancel(result.chat_id, result.run_id)
-        finishRun()
-        return
-      }
-
-      // 2. Connect to the backend event stream.
-      const controller = new AbortController()
-      abortControllerRef.current = controller
-
-      const response = await chatApi.stream(
-        result.chat_id,
-        result.run_id,
-        controller.signal,
-      )
-
-      if (requestId !== requestIdRef.current) return
-
-      // 3. Read incoming events.
-      closeStreamRef.current = connectSSE(
-        response,
-        {
-          onEvent: handleEvent,
-          onError: cause => {
-            if (requestId !== requestIdRef.current) return
-
-            setError(cause.message)
-            finishRun()
-          },
-        },
-        controller.signal,
-      )
+      await consumeStreamResponse(response, requestId, controller.signal)
     } catch (cause) {
-      if (requestId !== requestIdRef.current) return
-
-      // An aborted stream is an intentional stop, not an error.
-      if (abortControllerRef.current?.signal.aborted) return
-
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'Unable to send message.',
-      )
-
+      if (requestId !== requestIdRef.current || controller.signal.aborted) return
+      setError(cause instanceof Error ? cause.message : 'Unable to send message.')
       finishRun()
     }
   }
 
-  // --------------------
-  // Stop generation
-  // --------------------
+  async function handleApproveTool(approved: boolean) {
+    if (!chatId || !pendingApproval || submittingApproval) return
 
-  async function stopGeneration() {
-    cancelRequestedRef.current = true
+    const requestId = ++requestIdRef.current
+    setSubmittingApproval(true)
+    setStreaming(true)
+    setPendingApproval(null)
+    updateLastAssistant(m => ({ ...m, streaming: true }))
 
-    const currentChatId = chatId
-    const currentRunId = runIdRef.current
+    const controller = new AbortController()
+    abortControllerRef.current = controller
 
-    // No run ID yet: sendMessage() will cancel it as soon as start returns.
-    if (!currentChatId || !currentRunId) return
-
-    // Ignore any more events from this run.
-    requestIdRef.current++
-
-    // Stop the frontend stream immediately.
-    finishRun()
-
-    // Cancel the actual backend execution.
     try {
-      await chatApi.cancel(currentChatId, currentRunId)
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'Unable to cancel backend execution.',
+      const response = await chatApi.approveToolStream(
+        chatId,
+        { approved },
+        controller.signal,
       )
+      if (requestId !== requestIdRef.current) return
+      await consumeStreamResponse(response, requestId, controller.signal)
+    } catch (cause) {
+      if (requestId !== requestIdRef.current || controller.signal.aborted) return
+      setError(cause instanceof Error ? cause.message : 'Failed to submit approval.')
+      finishRun()
     }
   }
 
-  // --------------------
-  // Load conversation
-  // --------------------
+  function stopGeneration() {
+    requestIdRef.current++
+    finishRun()
+  }
+
+  function handleScroll() {
+    const el = scrollContainerRef.current
+    if (!el) return
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    setShowScrollBottom(distanceFromBottom > 180)
+  }
+
+  function scrollToBottom() {
+    const el = scrollContainerRef.current
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }
 
   useEffect(() => {
     if (!initialChatId) {
       setChatId(null)
       setMessages([])
+      setPendingApproval(null)
       setLoading(false)
       return
     }
@@ -313,20 +272,16 @@ export function Chat({
     async function loadConversation() {
       setLoading(true)
       setError(null)
+      setPendingApproval(null)
 
       try {
-        const conversation = await chatApi.get(
-          initialChatId!,
-          controller.signal,
-        )
-
+        const conversation = await chatApi.get(initialChatId!, controller.signal)
         if (controller.signal.aborted) return
 
-        setChatId(conversation.id)
-
+        setChatId(String(conversation.id))
         setMessages(
           conversation.messages.map(message => ({
-            id: message.id,
+            id: String(message.id),
             role: message.role,
             content: message.content,
             createdAt: message.created_at,
@@ -336,11 +291,7 @@ export function Chat({
         )
       } catch (cause) {
         if (!controller.signal.aborted) {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : 'Unable to load conversation.',
-          )
+          setError(cause instanceof Error ? cause.message : 'Unable to load conversation.')
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -350,13 +301,8 @@ export function Chat({
     }
 
     void loadConversation()
-
     return () => controller.abort()
   }, [initialChatId])
-
-  // --------------------
-  // Cleanup
-  // --------------------
 
   useEffect(() => {
     return () => {
@@ -365,125 +311,99 @@ export function Chat({
     }
   }, [])
 
-  // --------------------
-  // UI
-  // --------------------
-
   return (
-    <div className="
-      flex h-full min-h-0 flex-col overflow-hidden
-      bg-[#0b1016] text-gray-100
-    ">
-      {/* Header */}
-      <header className="
-        flex shrink-0 items-center justify-between
-        border-b border-white/[0.06]
-        px-5 py-3 sm:px-8
-      ">
+    <div className="relative flex h-full max-h-screen min-h-0 flex-col overflow-hidden bg-[#0b1016] text-gray-100">
+      {/* Top Header */}
+      <header className="z-10 flex shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0b1016]/90 px-5 py-3 backdrop-blur-md sm:px-8">
         <div className="flex items-center gap-3">
-          <div className="
-            flex h-9 w-9 items-center justify-center
-            rounded-xl border border-sky-400/20
-            bg-sky-400/[0.08]
-          ">
-            <Sparkles size={17} className="text-sky-400" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-sky-400/25 bg-sky-400/[0.08]">
+            <Sparkles size={16} className="text-sky-400" />
           </div>
 
           <div>
-            <h1 className="text-sm font-semibold tracking-wide">
-              NOVA
-            </h1>
-
+            <h1 className="text-sm font-semibold tracking-wide text-white">NOVA</h1>
             <p className="text-[10px] text-gray-500">
-              {currentMode === 'Research'
-                ? 'Research workspace'
-                : 'AI assistant'}
+              {currentMode === 'Research' ? 'Research workspace' : 'AI assistant'}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className={`
-            h-1.5 w-1.5 rounded-full
-            ${streaming ? 'animate-pulse bg-emerald-400' : 'bg-gray-600'}
-          `} />
-
-          <span className="text-[11px] text-gray-500">
-            {streaming ? 'Working' : 'Ready'}
+        <div className="flex items-center gap-2 rounded-full border border-white/[0.06] bg-white/[0.02] px-2.5 py-1">
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              streaming
+                ? 'animate-pulse bg-emerald-400'
+                : pendingApproval
+                  ? 'animate-pulse bg-amber-400'
+                  : 'bg-gray-500'
+            }`}
+          />
+          <span className="text-[11px] font-medium text-gray-400">
+            {streaming ? 'Working' : pendingApproval ? 'Needs approval' : 'Ready'}
           </span>
         </div>
       </header>
 
-      {/* Error */}
+      {/* Error Banner */}
       {error && (
-        <div className="
-          mx-auto mt-3 flex w-[calc(100%-2rem)]
-          max-w-4xl items-center gap-2
-          rounded-lg border border-red-400/20
-          bg-red-400/[0.06] px-3 py-2.5
-          text-xs text-red-300
-        ">
-          <AlertCircle size={14} className="shrink-0" />
-
-          <span className="flex-1 break-words">
-            {error}
-          </span>
-
+        <div className="mx-auto mt-3 flex w-[calc(100%-2rem)] max-w-4xl shrink-0 items-center gap-2 rounded-xl border border-red-400/25 bg-red-500/[0.08] px-3.5 py-2.5 text-xs text-red-200">
+          <AlertCircle size={14} className="shrink-0 text-red-400" />
+          <span className="flex-1 break-words">{error}</span>
           <button
+            type="button"
             onClick={() => setError(null)}
-            className="text-red-300/70 hover:text-red-200"
+            className="rounded-md px-2 py-0.5 text-red-300/80 hover:bg-red-400/10 hover:text-white"
           >
             Dismiss
           </button>
         </div>
       )}
 
-      {/* Messages */}
-      <main className="min-h-0 flex-1 overflow-y-auto">
+      {/* Scrollable Chat History */}
+      <main
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="min-h-0 flex-1 overflow-y-auto scroll-smooth"
+      >
         <ChatMessages
           messages={messages}
           loading={loading}
+          pendingApproval={pendingApproval}
+          submittingApproval={submittingApproval}
+          onApproveTool={handleApproveTool}
         />
       </main>
 
-      {/* Composer */}
-      <footer className="
-        shrink-0 border-t border-white/[0.05]
-        bg-[#0b1016]/95 pt-3
-      ">
+      {/* Floating Scroll-to-Bottom Pill */}
+      {showScrollBottom && (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          aria-label="Scroll to bottom"
+          className="absolute bottom-36 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-[#161d26]/95 px-3 py-1.5 text-xs text-gray-200 shadow-xl backdrop-blur-md transition hover:border-sky-400/40 hover:text-white"
+        >
+          <ArrowDown size={13} className="text-sky-400" />
+          <span>Scroll to bottom</span>
+        </button>
+      )}
+
+      {/* Sticky Bottom Composer */}
+      <footer className="z-10 shrink-0 bg-gradient-to-t from-[#0b1016] via-[#0b1016] to-transparent pt-1">
         <ChatComposer
           streaming={streaming}
-          disabled={loading}
+          disabled={loading || Boolean(pendingApproval)}
+          mode={currentMode}
+          onModeChange={setCurrentMode}
           onSend={sendMessage}
           onStop={stopGeneration}
           placeholder={
-            currentMode === 'Research'
-              ? 'Ask NOVA to research something...'
-              : 'Message NOVA...'
+            pendingApproval
+              ? 'Approve or reject the pending action above...'
+              : currentMode === 'Research'
+                ? 'Ask NOVA to research something...'
+                : 'Message NOVA...'
           }
         />
-
-        <div className="
-          mx-auto flex max-w-4xl justify-center
-          gap-2 px-4 pb-2
-        ">
-          {(['Chat', 'Research'] as const).map(item => (
-            <button
-              key={item}
-              disabled={streaming}
-              onClick={() => setCurrentMode(item)}
-              className={`
-                rounded-md px-3 py-1 text-[10px] transition
-                ${currentMode === item
-                  ? 'bg-sky-400/10 text-sky-300'
-                  : 'text-gray-600 hover:text-gray-300'
-                }
-              `}
-            >
-              {item}
-            </button>
-          ))}
-        </div>
       </footer>
     </div>
   )

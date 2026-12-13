@@ -1,9 +1,9 @@
-
 import type { AgentEvent } from '@/lib/api/types'
 
 type SSEHandlers = {
   onEvent: (event: AgentEvent) => void
   onError: (error: Error) => void
+  onClose?: () => void
 }
 
 export function connectSSE(
@@ -13,13 +13,12 @@ export function connectSSE(
 ): () => void {
   const reader = response.body?.getReader()
 
-if (!reader) {
-  handlers.onError(new Error('The server returned an empty event stream.'))
-  return () => {}
-}
+  if (!reader) {
+    handlers.onError(new Error('The server returned an empty event stream.'))
+    return () => {}
+  }
 
-const streamReader: ReadableStreamDefaultReader<Uint8Array> = reader
-
+  const streamReader: ReadableStreamDefaultReader<Uint8Array> = reader
   const decoder = new TextDecoder()
   let buffer = ''
   let stopped = false
@@ -45,7 +44,6 @@ const streamReader: ReadableStreamDefaultReader<Uint8Array> = reader
     try {
       while (!stopped && !signal.aborted) {
         const { value, done } = await streamReader.read()
-
         if (done) break
 
         buffer += decoder.decode(value, { stream: true })
@@ -64,13 +62,14 @@ const streamReader: ReadableStreamDefaultReader<Uint8Array> = reader
     } catch (error) {
       if (!signal.aborted && !stopped) {
         handlers.onError(
-          error instanceof Error
-            ? error
-            : new Error('The event stream failed.'),
+          error instanceof Error ? error : new Error('The event stream failed.'),
         )
       }
     } finally {
       streamReader.releaseLock()
+      if (!signal.aborted && !stopped) {
+        handlers.onClose?.()
+      }
     }
   }
 

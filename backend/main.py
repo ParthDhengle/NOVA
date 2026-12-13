@@ -1,20 +1,17 @@
-
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from utils.database import langgraph_db, create_tables
-
-from ai.graph.graph import builder
-
-from user_server.routers import user_router
+from ai_server.graph import builder
 from chat_server.routers import chat_router
+from mcp_server.router import mcp_router
+from user_server.routers import user_router
+from utils.database import create_tables, langgraph_db
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-
     await create_tables()
     await langgraph_db.connect()
     await langgraph_db.setup()
@@ -24,6 +21,7 @@ async def lifespan(app: FastAPI):
     )
     yield
     await langgraph_db.close()
+
 
 app = FastAPI(
     title="NOVA Backend",
@@ -41,20 +39,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
 app.include_router(user_router)
 app.include_router(chat_router)
+app.include_router(mcp_router)
 
 
 @app.get("/")
 def home():
-    return {
-        "msg": "Welcome to NOVA Backend"
-    }
+    return {"msg": "Welcome to NOVA Backend"}
 
 
 @app.get("/health")
 def health():
-    return {
-        "status": "ok"
-    }
+    return {"status": "ok"}

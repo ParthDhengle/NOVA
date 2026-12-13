@@ -10,6 +10,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react'
+import { Loader2, Sparkles } from 'lucide-react'
 import { ApiError } from '@/lib/api/client'
 import { authApi, type Credentials, type Registration } from '@/lib/api/auth'
 import type { User } from '@/lib/api/types'
@@ -40,7 +41,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (cause instanceof ApiError && cause.status === 401) {
         setUser(null)
       } else {
-        setError(cause instanceof Error ? cause.message : 'Unable to load your session.')
+        setError(
+          cause instanceof Error ? cause.message : 'Unable to load your session.',
+        )
       }
     } finally {
       setLoading(false)
@@ -82,7 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(
     () => ({ user, loading, error, refresh, login, register, logout }),
-    [user, loading, error, refresh, login, register, logout]
+    [user, loading, error, refresh, login, register, logout],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
@@ -118,7 +121,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
         await login({ email, password })
       }
     } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : 'Authentication failed.')
+      setFormError(
+        cause instanceof Error ? cause.message : 'Authentication failed.',
+      )
     } finally {
       setSubmitting(false)
     }
@@ -126,7 +131,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (loading) {
     return (
-      <main className="auth-page" role="status">
+      <main
+        role="status"
+        className="flex min-h-[100dvh] flex-col items-center justify-center gap-3 bg-[var(--background)] text-sm text-[var(--muted)]"
+      >
+        <Loader2 size={20} className="animate-spin text-[var(--accent)]" />
         <p>Checking your session…</p>
       </main>
     )
@@ -135,7 +144,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (user) {
     return (
       <>
-        {error && <p className="request-error auth-error" role="alert">{error}</p>}
+        {error && (
+          <p
+            role="alert"
+            className="fixed top-3 right-3 z-50 max-w-sm rounded-xl border border-[var(--danger)]/40 bg-[var(--panel)] px-4 py-2.5 text-xs text-[var(--danger)] shadow-xl"
+          >
+            {error}
+          </p>
+        )}
         {children}
       </>
     )
@@ -143,54 +159,103 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (error) {
     return (
-      <main className="auth-page">
-        <section className="auth-card">
-          <h1>Unable to connect</h1>
-          <p className="request-error" role="alert">{error}</p>
-          <button className="primary" onClick={() => void refresh()}>Retry</button>
+      <main className="grid min-h-[100dvh] place-items-center bg-[var(--background)] p-6">
+        <section className="flex w-full max-w-[390px] flex-col gap-4 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-7 shadow-2xl">
+          <h1 className="text-center text-xl font-semibold text-[var(--foreground)]">
+            Unable to connect
+          </h1>
+          <p role="alert" className="text-center text-xs text-[var(--danger)]">
+            {error}
+          </p>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            className="h-10 rounded-lg bg-[var(--accent)] px-4 text-xs font-bold text-[#071016] transition hover:brightness-110"
+          >
+            Retry
+          </button>
         </section>
       </main>
     )
   }
 
   return (
-    <main className="auth-page">
-      <form className="auth-card" onSubmit={submit}>
-        <span className="brand-mark"><span /></span>
-        <span className="eyebrow">NOVA workspace</span>
-        <h1>{registering ? 'Create your account' : 'Welcome back'}</h1>
+    <main className="grid min-h-[100dvh] place-items-center bg-[var(--background)] p-6">
+      <form
+        onSubmit={submit}
+        className="flex w-full max-w-[390px] flex-col gap-4 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-7 shadow-2xl"
+      >
+        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--accent)]/25 bg-[var(--accent-soft)] text-[var(--accent)]">
+          <Sparkles size={18} />
+        </div>
+
+        <span className="text-center text-[10px] font-bold tracking-[0.14em] text-[var(--muted)] uppercase">
+          NOVA workspace
+        </span>
+
+        <h1 className="text-center text-xl font-semibold tracking-tight text-[var(--foreground)]">
+          {registering ? 'Create your account' : 'Welcome back'}
+        </h1>
+
         {registering && (
-          <label>
+          <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--muted)]">
             Name
-            <input name="name" autoComplete="name" required />
+            <input
+              name="name"
+              autoComplete="name"
+              required
+              className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2.5 text-sm text-[var(--foreground)] transition outline-none focus:border-[var(--accent)]"
+            />
           </label>
         )}
-        <label>
+
+        <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--muted)]">
           Email
-          <input name="email" type="email" autoComplete="email" required />
+          <input
+            name="email"
+            type="email"
+            autoComplete="email"
+            required
+            className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2.5 text-sm text-[var(--foreground)] transition outline-none focus:border-[var(--accent)]"
+          />
         </label>
-        <label>
+
+        <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--muted)]">
           Password
           <input
             name="password"
             type="password"
             autoComplete={registering ? 'new-password' : 'current-password'}
             required
+            className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2.5 text-sm text-[var(--foreground)] transition outline-none focus:border-[var(--accent)]"
           />
         </label>
-        {formError && <p className="request-error" role="alert">{formError}</p>}
-        <button className="primary" type="submit" disabled={submitting}>
+
+        {formError && (
+          <p role="alert" className="text-xs text-[var(--danger)]">
+            {formError}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={submitting}
+          className="mt-1 h-10 rounded-lg bg-[var(--accent)] px-4 text-xs font-bold text-[#071016] transition hover:brightness-110 disabled:opacity-50"
+        >
           {submitting ? 'Please wait…' : registering ? 'Register' : 'Log in'}
         </button>
+
         <button
-          className="quiet"
           type="button"
           onClick={() => {
-            setRegistering((value) => !value)
+            setRegistering(value => !value)
             setFormError(null)
           }}
+          className="h-9 rounded-lg text-xs text-[var(--muted)] transition hover:bg-[var(--panel2)] hover:text-[var(--foreground)]"
         >
-          {registering ? 'Already have an account? Log in' : 'Create an account'}
+          {registering
+            ? 'Already have an account? Log in'
+            : 'Create an account'}
         </button>
       </form>
     </main>

@@ -1,46 +1,72 @@
-
-from fastapi import (
-    APIRouter,
-    HTTPException,
-    Request,
-    Depends,
-    Query,
-)
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .schemas import (MessageRequest,ConversationUpdateRequest,CancelRunRequest)
-from .services import (
-    start_chat_run,
-    stream_chat_run,
-    get_active_run,
-    get_conversations,
-    get_chat,
-    update_conversation,
-    delete_conversation,
-    cancel_chat_run,
-)
-
-from utils.database import get_db
+from ai_server.service import resume_chat_approval, stream_chat
 from user_server.services import is_authenticated
+from utils.database import get_db
 
+from .schemas import ConversationUpdateRequest, MessageRequest
+from .services import (
+    delete_conversation,
+    get_chat,
+    get_conversations,
+    update_conversation,
+)
 
 chat_router = APIRouter(prefix="/api/chat")
 
 
-# START CHAT
-@chat_router.post("/start_chat")
-async def start_chat(
+class ApprovalDecisionRequest(BaseModel):
+    approved: bool
+    arguments: dict | None = None
+
+
+# STREAM CHAT (Single Unified Endpoint)
+@chat_router.post("")
+async def chat_endpoint(
     body: MessageRequest,
     request: Request,
     current_user=Depends(is_authenticated),
-    db: AsyncSession = Depends(get_db),
 ):
-    return await start_chat_run(
-        graph=request.app.state.graph,
-        body=body,
-        user_id=current_user.id,
-        db=db,
+    return StreamingResponse(
+        stream_chat(
+            graph=request.app.state.graph,
+            body=body,
+            user_id=current_user.id,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+# RESUME HITL APPROVAL
+@chat_router.post("/{chat_id}/approve")
+async def approve_chat_tool(
+    chat_id: int,
+    body: ApprovalDecisionRequest,
+    request: Request,
+    current_user=Depends(is_authenticated),
+):
+    return StreamingResponse(
+        resume_chat_approval(
+            graph=request.app.state.graph,
+            chat_id=chat_id,
+            user_id=current_user.id,
+            approved=body.approved,
+            arguments=body.arguments,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
     )
 
 
@@ -72,13 +98,8 @@ async def retrieve_chat(
         user_id=current_user.id,
         db=db,
     )
-
     if not chat:
-        raise HTTPException(
-            status_code=404,
-            detail="Conversation not found",
-        )
-
+        raise HTTPException(status_code=404, detail="Conversation not found")
     return chat
 
 
@@ -96,13 +117,8 @@ async def edit_chat(
         body=body,
         db=db,
     )
-
     if not chat:
-        raise HTTPException(
-            status_code=404,
-            detail="Conversation not found",
-        )
-
+        raise HTTPException(status_code=404, detail="Conversation not found")
     return chat
 
 
@@ -118,62 +134,6 @@ async def remove_chat(
         user_id=current_user.id,
         db=db,
     )
-
     if not deleted:
-        raise HTTPException(
-            status_code=404,
-            detail="Conversation not found",
-        )
-
+        raise HTTPException(status_code=404, detail="Conversation not found")
     return {"message": "Conversation deleted successfully"}
-
-
-# CANCEL RUN
-@chat_router.post("/{chat_id}/cancel")
-async def cancel_run(
-    chat_id: int,
-    body: CancelRunRequest,
-    current_user=Depends(is_authenticated),
-):
-    cancelled = await cancel_chat_run(
-        chat_id=chat_id,
-        run_id=body.run_id,
-        user_id=current_user.id,
-    )
-
-    if not cancelled:
-        raise HTTPException(
-            status_code=404,
-            detail="Active run not found",
-        )
-
-    return {"message": "Run cancellation requested"}
-
-# STREAM RUN
-@chat_router.get("/{chat_id}/stream")
-async def stream_run(
-    chat_id: int,
-    run_id: str,
-    current_user=Depends(is_authenticated),
-):
-    run = get_active_run(
-        run_id=run_id,
-        chat_id=chat_id,
-        user_id=current_user.id,
-    )
-
-    if not run:
-        raise HTTPException(
-            status_code=404,
-            detail="Run not found",
-        )
-
-    return StreamingResponse(
-        stream_chat_run(run_id, run),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
-        },
-    )
