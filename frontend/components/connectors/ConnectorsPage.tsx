@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   AlertCircle,
   ChevronDown,
@@ -23,7 +23,6 @@ import {
 import { ApiError } from '@/lib/api/client'
 import { connectorsApi } from '@/lib/api/connectors'
 import type { Connector } from '@/lib/api/types'
-import { openOAuthPopup } from '@/lib/utils'
 
 type Modal = 'none' | 'custom' | 'detail'
 
@@ -76,7 +75,6 @@ export function ConnectorsPage() {
   const [error, setError] = useState<string | null>(null)
 
   const [form, setForm] = useState<CustomMCPConfig>(INITIAL_FORM)
-  const popupRef = useRef<Window | null>(null)
 
   const filteredItems = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -90,7 +88,6 @@ export function ConnectorsPage() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    setError(null)
 
     try {
       const data = await connectorsApi.list()
@@ -112,50 +109,25 @@ export function ConnectorsPage() {
     }
   }, [])
 
+  // Handle OAuth callback query params (?oauth_success=... or ?oauth_error=...)
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const oauthError = params.get('oauth_error')
+    const oauthSuccess = params.get('oauth_success')
+
+    if (oauthError) {
+      setError(oauthError)
+      window.history.replaceState({}, '', '/connectors')
+    } else if (oauthSuccess) {
+      setError(null)
+      window.history.replaceState({}, '', '/connectors')
+    }
+
     void load()
   }, [load])
 
-  // Listen for OAuth popup completion messages
-  useEffect(() => {
-    function handleOAuthMessage(event: MessageEvent) {
-      if (event.data?.type === 'mcp_oauth_success') {
-        popupRef.current?.close()
-        popupRef.current = null
-        setError(null)
-        void load()
-      } else if (event.data?.type === 'mcp_oauth_error') {
-        popupRef.current?.close()
-        popupRef.current = null
-        setError(event.data.error || 'OAuth authorization failed.')
-        void load()
-      }
-    }
-
-    window.addEventListener('message', handleOAuthMessage)
-    return () => window.removeEventListener('message', handleOAuthMessage)
-  }, [load])
-
-  function launchBlankOAuthPopup(): Window | null {
-    popupRef.current?.close()
-    const popup = openOAuthPopup()
-
-    if (!popup) {
-      setError(
-        'Popup blocked by browser. Please allow popups for this site and click Connect again.',
-      )
-      return null
-    }
-
-    popupRef.current = popup
-    return popup
-  }
-
-  function reopenOAuthPopup(authUrl: string) {
-    const popup = launchBlankOAuthPopup()
-    if (popup) {
-      popup.location.href = authUrl
-    }
+  function redirectToOAuth(authUrl: string) {
+    window.location.assign(authUrl)
   }
 
   function closeModal() {
@@ -173,7 +145,12 @@ export function ConnectorsPage() {
     setModal('custom')
   }
 
-  function syncConnector(updated: Connector, preOpenedPopup?: Window | null) {
+  function syncConnector(updated: Connector) {
+    if (updated.authorization_url) {
+      redirectToOAuth(updated.authorization_url)
+      return
+    }
+
     setItems((current) => {
       const exists = current.some((item) => item.id === updated.id)
 
@@ -187,29 +164,10 @@ export function ConnectorsPage() {
     setSelected((current) =>
       current?.id === updated.id ? updated : current,
     )
-
-    if (updated.authorization_url) {
-      if (preOpenedPopup && !preOpenedPopup.closed) {
-        preOpenedPopup.location.href = updated.authorization_url
-      } else {
-        reopenOAuthPopup(updated.authorization_url)
-      }
-    } else if (preOpenedPopup && !preOpenedPopup.closed) {
-      preOpenedPopup.close()
-      popupRef.current = null
-    }
   }
 
   async function toggleConnection(connector: Connector) {
     setError(null)
-
-    const isConnectingOAuth =
-      connector.status !== 'connected' && connector.auth_type === 'oauth'
-
-    // Open synchronously on user click BEFORE awaiting the API
-    const popup = isConnectingOAuth ? launchBlankOAuthPopup() : null
-    if (isConnectingOAuth && !popup) return
-
     setBusyId(connector.id)
 
     try {
@@ -218,10 +176,8 @@ export function ConnectorsPage() {
           ? await connectorsApi.disconnect(connector.id)
           : await connectorsApi.connect(connector.id)
 
-      syncConnector(updated, popup)
+      syncConnector(updated)
     } catch (cause) {
-      popup?.close()
-      popupRef.current = null
       setError(
         cause instanceof Error
           ? cause.message
@@ -246,12 +202,6 @@ export function ConnectorsPage() {
       return
     }
 
-    const isOAuth = form.authentication.type === 'oauth'
-
-    // Open synchronously on user click BEFORE awaiting the API
-    const popup = isOAuth ? launchBlankOAuthPopup() : null
-    if (isOAuth && !popup) return
-
     setSubmitting(true)
 
     try {
@@ -269,13 +219,16 @@ export function ConnectorsPage() {
 
       const created = await connectorsApi.create(payload)
 
-      syncConnector(created, popup)
+      if (created.authorization_url) {
+        redirectToOAuth(created.authorization_url)
+        return
+      }
+
+      syncConnector(created)
       setForm(INITIAL_FORM)
       setSelected(created)
       setModal('detail')
     } catch (cause) {
-      popup?.close()
-      popupRef.current = null
       setError(
         cause instanceof Error
           ? cause.message
@@ -573,13 +526,13 @@ export function ConnectorsPage() {
 
               {selected.status === 'pending_auth' && selected.authorization_url && (
                 <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
-                  <span>Waiting for OAuth login in popup window.</span>
+                  <span>Authorization required to finish connecting.</span>
                   <button
                     type="button"
-                    onClick={() => reopenOAuthPopup(selected.authorization_url!)}
+                    onClick={() => redirectToOAuth(selected.authorization_url!)}
                     className="inline-flex shrink-0 items-center gap-1 font-semibold underline hover:text-amber-950"
                   >
-                    Reopen
+                    Continue
                     <ExternalLink className="h-3 w-3" />
                   </button>
                 </div>

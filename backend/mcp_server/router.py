@@ -1,6 +1,6 @@
-import json
+from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, Query, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from user_server.services import is_authenticated
@@ -11,12 +11,22 @@ from .schema import MCPServerCreate, MCPServerResponse, MCPServerUpdate
 
 mcp_router = APIRouter(prefix="/api/mcp/servers", tags=["MCP Servers"])
 
+PROD_FRONTEND_CONNECTORS_URL = "https://novaagent-by-parth.vercel.app/connectors"
+LOCAL_FRONTEND_CONNECTORS_URL = "http://localhost:3000/connectors"
+
 
 def _build_oauth_redirect_uri(request: Request) -> str:
     uri = str(request.url_for("mcp_oauth_callback"))
     if not uri.startswith("http://localhost") and not uri.startswith("http://127.0.0.1"):
         uri = uri.replace("http://", "https://", 1)
     return uri
+
+
+def _get_frontend_connectors_url(request: Request) -> str:
+    base = str(request.base_url)
+    if "localhost" in base or "127.0.0.1" in base:
+        return LOCAL_FRONTEND_CONNECTORS_URL
+    return PROD_FRONTEND_CONNECTORS_URL
 
 
 # --------------------------------
@@ -59,28 +69,22 @@ async def list_mcp_servers(
 
 
 # --------------------------------
-# OAUTH CALLBACK (Browser Redirect)
+# OAUTH CALLBACK (Full-Page Redirect)
 # --------------------------------
 
 @mcp_router.get("/oauth/callback", name="mcp_oauth_callback")
 async def mcp_oauth_callback(
+    request: Request,
     code: str | None = Query(default=None),
     state: str | None = Query(default=None),
     error: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ):
+    frontend_url = _get_frontend_connectors_url(request)
+
     if error or not code or not state:
-        err_msg = error or "Authorization cancelled"
-        payload = json.dumps({"type": "mcp_oauth_error", "error": err_msg})
-        return HTMLResponse(
-            content=f"""
-            <html><body><script>
-              window.opener?.postMessage({payload}, '*');
-              window.close();
-            </script><p>Authentication failed: {err_msg}. You can close this window.</p></body></html>
-            """,
-            status_code=400,
-        )
+        qs = urlencode({"oauth_error": error or "Authorization cancelled"})
+        return RedirectResponse(url=f"{frontend_url}?{qs}", status_code=302)
 
     try:
         server_id = await services.complete_oauth_callback(
@@ -89,26 +93,11 @@ async def mcp_oauth_callback(
             db=db,
         )
     except Exception as exc:
-        payload = json.dumps({"type": "mcp_oauth_error", "error": str(exc)})
-        return HTMLResponse(
-            content=f"""
-            <html><body><script>
-              window.opener?.postMessage({payload}, '*');
-              window.close();
-            </script><p>Authentication error: {exc}</p></body></html>
-            """,
-            status_code=400,
-        )
+        qs = urlencode({"oauth_error": str(exc)})
+        return RedirectResponse(url=f"{frontend_url}?{qs}", status_code=302)
 
-    payload = json.dumps({"type": "mcp_oauth_success", "server_id": server_id})
-    return HTMLResponse(
-        content=f"""
-        <html><body><script>
-          window.opener?.postMessage({payload}, '*');
-          window.close();
-        </script><p>Connected! You can close this window.</p></body></html>
-        """
-    )
+    qs = urlencode({"oauth_success": server_id})
+    return RedirectResponse(url=f"{frontend_url}?{qs}", status_code=302)
 
 
 # --------------------------------
