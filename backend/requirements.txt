@@ -21,6 +21,7 @@ langgraph-checkpoint-postgres
 langchain-google-genai
 langchain-groq
 langchain-mcp-adapters
+langchain_typesafe
 
 # ==============================
 # RAG
@@ -28,7 +29,6 @@ langchain-mcp-adapters
 langchain-pymupdf4llm
 langchain-qdrant
 qdrant-client
-grandalf
 
 # ==============================
 # Database
@@ -51,8 +51,6 @@ PyJWT
 # HTTP & Data Processing
 # ==============================
 httpx
-numpy
-pandas
 
 # ==============================
 # Development
