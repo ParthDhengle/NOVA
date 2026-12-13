@@ -23,6 +23,7 @@ import {
 import { ApiError } from '@/lib/api/client'
 import { connectorsApi } from '@/lib/api/connectors'
 import type { Connector } from '@/lib/api/types'
+import { openOAuthPopup } from '@/lib/utils'
 
 type Modal = 'none' | 'custom' | 'detail'
 
@@ -135,22 +136,26 @@ export function ConnectorsPage() {
     return () => window.removeEventListener('message', handleOAuthMessage)
   }, [load])
 
-  function openOAuthPopup(authUrl: string) {
+  function launchBlankOAuthPopup(): Window | null {
     popupRef.current?.close()
-    const popup = window.open(
-      authUrl,
-      'mcp_oauth',
-      'width=600,height=720,menubar=no,toolbar=no,location=yes',
-    )
+    const popup = openOAuthPopup()
 
     if (!popup) {
       setError(
         'Popup blocked by browser. Please allow popups for this site and click Connect again.',
       )
-      return
+      return null
     }
 
     popupRef.current = popup
+    return popup
+  }
+
+  function reopenOAuthPopup(authUrl: string) {
+    const popup = launchBlankOAuthPopup()
+    if (popup) {
+      popup.location.href = authUrl
+    }
   }
 
   function closeModal() {
@@ -168,7 +173,7 @@ export function ConnectorsPage() {
     setModal('custom')
   }
 
-  function syncConnector(updated: Connector) {
+  function syncConnector(updated: Connector, preOpenedPopup?: Window | null) {
     setItems((current) => {
       const exists = current.some((item) => item.id === updated.id)
 
@@ -184,12 +189,27 @@ export function ConnectorsPage() {
     )
 
     if (updated.authorization_url) {
-      openOAuthPopup(updated.authorization_url)
+      if (preOpenedPopup && !preOpenedPopup.closed) {
+        preOpenedPopup.location.href = updated.authorization_url
+      } else {
+        reopenOAuthPopup(updated.authorization_url)
+      }
+    } else if (preOpenedPopup && !preOpenedPopup.closed) {
+      preOpenedPopup.close()
+      popupRef.current = null
     }
   }
 
   async function toggleConnection(connector: Connector) {
     setError(null)
+
+    const isConnectingOAuth =
+      connector.status !== 'connected' && connector.auth_type === 'oauth'
+
+    // Open synchronously on user click BEFORE awaiting the API
+    const popup = isConnectingOAuth ? launchBlankOAuthPopup() : null
+    if (isConnectingOAuth && !popup) return
+
     setBusyId(connector.id)
 
     try {
@@ -198,8 +218,10 @@ export function ConnectorsPage() {
           ? await connectorsApi.disconnect(connector.id)
           : await connectorsApi.connect(connector.id)
 
-      syncConnector(updated)
+      syncConnector(updated, popup)
     } catch (cause) {
+      popup?.close()
+      popupRef.current = null
       setError(
         cause instanceof Error
           ? cause.message
@@ -224,6 +246,12 @@ export function ConnectorsPage() {
       return
     }
 
+    const isOAuth = form.authentication.type === 'oauth'
+
+    // Open synchronously on user click BEFORE awaiting the API
+    const popup = isOAuth ? launchBlankOAuthPopup() : null
+    if (isOAuth && !popup) return
+
     setSubmitting(true)
 
     try {
@@ -241,11 +269,13 @@ export function ConnectorsPage() {
 
       const created = await connectorsApi.create(payload)
 
-      syncConnector(created)
+      syncConnector(created, popup)
       setForm(INITIAL_FORM)
       setSelected(created)
       setModal('detail')
     } catch (cause) {
+      popup?.close()
+      popupRef.current = null
       setError(
         cause instanceof Error
           ? cause.message
@@ -546,7 +576,7 @@ export function ConnectorsPage() {
                   <span>Waiting for OAuth login in popup window.</span>
                   <button
                     type="button"
-                    onClick={() => openOAuthPopup(selected.authorization_url!)}
+                    onClick={() => reopenOAuthPopup(selected.authorization_url!)}
                     className="inline-flex shrink-0 items-center gap-1 font-semibold underline hover:text-amber-950"
                   >
                     Reopen

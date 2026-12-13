@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+import json
+from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,6 +10,13 @@ from . import services
 from .schema import MCPServerCreate, MCPServerResponse, MCPServerUpdate
 
 mcp_router = APIRouter(prefix="/api/mcp/servers", tags=["MCP Servers"])
+
+
+def _build_oauth_redirect_uri(request: Request) -> str:
+    uri = str(request.url_for("mcp_oauth_callback"))
+    if not uri.startswith("http://localhost") and not uri.startswith("http://127.0.0.1"):
+        uri = uri.replace("http://", "https://", 1)
+    return uri
 
 
 # --------------------------------
@@ -26,7 +34,7 @@ async def create_mcp_server(
     current_user=Depends(is_authenticated),
     db: AsyncSession = Depends(get_db),
 ):
-    redirect_uri = str(request.url_for("mcp_oauth_callback"))
+    redirect_uri = _build_oauth_redirect_uri(request)
     return await services.create_server(
         body=body,
         user_id=current_user.id,
@@ -62,12 +70,14 @@ async def mcp_oauth_callback(
     db: AsyncSession = Depends(get_db),
 ):
     if error or not code or not state:
+        err_msg = error or "Authorization cancelled"
+        payload = json.dumps({"type": "mcp_oauth_error", "error": err_msg})
         return HTMLResponse(
             content=f"""
             <html><body><script>
-              window.opener?.postMessage({{ type: 'mcp_oauth_error', error: '{error or "Authorization cancelled"}' }}, '*');
+              window.opener?.postMessage({payload}, '*');
               window.close();
-            </script><p>Authentication failed: {error or "Missing code"}. You can close this window.</p></body></html>
+            </script><p>Authentication failed: {err_msg}. You can close this window.</p></body></html>
             """,
             status_code=400,
         )
@@ -79,20 +89,22 @@ async def mcp_oauth_callback(
             db=db,
         )
     except Exception as exc:
+        payload = json.dumps({"type": "mcp_oauth_error", "error": str(exc)})
         return HTMLResponse(
             content=f"""
             <html><body><script>
-              window.opener?.postMessage({{ type: 'mcp_oauth_error', error: '{str(exc)}' }}, '*');
+              window.opener?.postMessage({payload}, '*');
               window.close();
             </script><p>Authentication error: {exc}</p></body></html>
             """,
             status_code=400,
         )
 
+    payload = json.dumps({"type": "mcp_oauth_success", "server_id": server_id})
     return HTMLResponse(
         content=f"""
         <html><body><script>
-          window.opener?.postMessage({{ type: 'mcp_oauth_success', server_id: '{server_id}' }}, '*');
+          window.opener?.postMessage({payload}, '*');
           window.close();
         </script><p>Connected! You can close this window.</p></body></html>
         """
@@ -110,7 +122,7 @@ async def connect_mcp_server(
     current_user=Depends(is_authenticated),
     db: AsyncSession = Depends(get_db),
 ):
-    redirect_uri = str(request.url_for("mcp_oauth_callback"))
+    redirect_uri = _build_oauth_redirect_uri(request)
     return await services.connect_server(
         server_id=server_id,
         user_id=current_user.id,

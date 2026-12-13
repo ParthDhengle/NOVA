@@ -6,20 +6,18 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlparse
 
 import httpx
+import jwt
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from utils.config import settings  # Ensure MCP_ENCRYPTION_KEY is a valid 32-byte base64 Fernet key
+from utils.config import settings
 from .models import MCPAuthType, MCPServerModel
 from .schema import MCPServerCreate, MCPServerResponse, MCPServerUpdate
 
 logger = logging.getLogger(__name__)
-
-# Short-lived PKCE state store (keyed by random `state` token)
-_oauth_states: dict[str, dict] = {}
 
 
 def _get_cipher() -> Fernet:
@@ -39,6 +37,21 @@ def _generate_pkce() -> tuple[str, str]:
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
     return verifier, challenge
+
+
+def _encode_oauth_state(payload: dict) -> str:
+    data = {
+        **payload,
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=10),
+    }
+    return jwt.encode(data, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def _decode_oauth_state(token: str) -> dict:
+    try:
+        return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+    except Exception as exc:
+        raise ValueError("Invalid or expired OAuth state.") from exc
 
 
 def _serialize_server(
@@ -91,6 +104,7 @@ async def _discover_tools(server: MCPServerModel) -> list[str]:
     )
     tools = await client.get_tools()
     return [t.name for t in tools]
+
 
 async def _start_oauth_flow(
     server: MCPServerModel,
@@ -168,35 +182,32 @@ async def _start_oauth_flow(
     await db.commit()
 
     verifier, challenge = _generate_pkce()
-    state = secrets.token_urlsafe(32)
-
-    _oauth_states[state] = {
+    signed_state = _encode_oauth_state({
         "server_id": server.id,
         "code_verifier": verifier,
         "redirect_uri": redirect_uri,
         "token_endpoint": token_endpoint,
         "client_id": server.oauth_client_id,
-    }
+    })
 
     params = {
         "response_type": "code",
         "client_id": server.oauth_client_id,
         "redirect_uri": redirect_uri,
-        "state": state,
+        "state": signed_state,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
         "resource": server.server_url,
     }
     return f"{auth_endpoint}?{urlencode(params)}"
 
+
 async def complete_oauth_callback(
     code: str,
     state: str,
     db: AsyncSession,
 ) -> str:
-    pending = _oauth_states.pop(state, None)
-    if not pending:
-        raise ValueError("Invalid or expired OAuth state.")
+    pending = _decode_oauth_state(state)
 
     server = await db.get(MCPServerModel, pending["server_id"])
     if not server:
@@ -267,7 +278,6 @@ async def create_server(
     await db.commit()
     await db.refresh(server)
 
-    # Automatically attempt connection / OAuth setup upon creation
     return await connect_server(
         server_id=server.id,
         user_id=user_id,
@@ -292,7 +302,6 @@ async def connect_server(
     if not server:
         raise HTTPException(status_code=404, detail="MCP server not found")
 
-    # If OAuth and no token yet, return authorization_url for frontend popup
     if server.auth_type == MCPAuthType.OAUTH and not server.oauth_access_token:
         try:
             auth_url = await _start_oauth_flow(server, redirect_uri, db)
@@ -303,7 +312,6 @@ async def connect_server(
             await db.commit()
             raise HTTPException(status_code=400, detail=str(exc))
 
-    # Test connection & discover tools
     try:
         tools = await _discover_tools(server)
         server.tools = tools

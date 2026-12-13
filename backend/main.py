@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from ai_server.graph import builder
 from chat_server.routers import chat_router
@@ -31,6 +32,9 @@ app = FastAPI(
     title="NOVA Backend",
     lifespan=lifespan,
 )
+
+# Trust reverse proxy X-Forwarded-Proto / X-Forwarded-For headers (Render/Railway/Fly/AWS)
+app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
 
 app.add_middleware(
     CORSMiddleware,
